@@ -1,0 +1,801 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Packet flow explorer</title>
+<meta name="claude:search" content="An interactive teaching page that animates how two PCs communicate. Pick a topic tab (protocol stack, TCP, DNS, HTTPS, SMB), then press Play or Step to watch packets travel, see each side's state, and read the log line each step produces. Optional predict mode asks who sends the next message. Network protocols explainer, packet animation, sequence diagram.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;600;700&family=Source+Serif+4:wght@600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: diagram stage on the left, explanation + state + log panel on the right. */
+:root{
+  --bg:#F5F8FB; --panel:#FFFFFF; --ink:#1A1A2E; --muted:#5B6B79; --line:#DCE4EA;
+  --navy:#0B3D63; --teal:#1C7293; --orange:#E8871E; --orange-ink:#B8541B; --tint:#FFF1E0;
+  --code:#0A2A43; --codeink:#D6E4F0; --good:#1E7F4F; --bad:#B3361B; --accent-soft:#EAF3F8;
+  --display:'Source Serif 4',Cambria,Georgia,serif; --body:'Source Sans 3',Calibri,system-ui,sans-serif; --mono:'JetBrains Mono','Courier New',monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0E1A25; --panel:#14273A; --ink:#E8EEF4; --muted:#9FB0BF; --line:#25405A;
+  --navy:#8CC4E6; --teal:#5FB3D6; --orange:#F4A340; --orange-ink:#F4A340; --tint:#3A2C17;
+  --code:#071826; --codeink:#D6E4F0; --good:#58C08A; --bad:#F08A72; --accent-soft:#1A3248; color-scheme:dark;}}
+:root[data-theme="dark"]{
+  --bg:#0E1A25; --panel:#14273A; --ink:#E8EEF4; --muted:#9FB0BF; --line:#25405A;
+  --navy:#8CC4E6; --teal:#5FB3D6; --orange:#F4A340; --orange-ink:#F4A340; --tint:#3A2C17;
+  --code:#071826; --codeink:#D6E4F0; --good:#58C08A; --bad:#F08A72; --accent-soft:#1A3248; color-scheme:dark;}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 var(--body)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.wrap{max-width:1240px;margin:0 auto;padding:20px 16px 40px}
+header h1{font:700 28px/1.15 var(--display);color:var(--navy);margin:0 0 4px;text-wrap:balance}
+header p{margin:0;color:var(--muted)}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 14px}
+.tab{font:600 15px var(--body);padding:9px 16px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+.tab[aria-selected="true"]{background:var(--navy);border-color:var(--navy);color:var(--panel)}
+.tab:focus-visible,button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--orange);outline-offset:2px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:16px;align-items:start}
+@media (max-width:940px){.grid{grid-template-columns:minmax(0,1fr)}}
+.stage{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 10px 12px}
+.stage svg{display:block;width:100%;height:auto}
+.controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 4px 0}
+.btn{font:600 15px var(--body);padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer;min-width:74px}
+.btn.primary{background:var(--orange);border-color:var(--orange);color:#1A1A2E}
+.btn:disabled{opacity:.45;cursor:default}
+.ctl{display:flex;align-items:center;gap:6px;font-size:14px;color:var(--muted);margin-left:auto}
+.ctl select{font:inherit;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.ctl label{display:flex;align-items:center;gap:6px;cursor:pointer}
+.dots{display:flex;flex-wrap:wrap;gap:6px;margin:12px 4px 0}
+.dot{width:30px;height:30px;border-radius:50%;border:1.5px solid var(--line);background:var(--bg);color:var(--muted);font:700 13px var(--body);cursor:pointer;padding:0}
+.dot.done{background:var(--teal);border-color:var(--teal);color:#fff}
+.dot.now{background:var(--orange);border-color:var(--orange);color:#1A1A2E}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:14px}
+.eyebrow{font:700 12px var(--body);letter-spacing:.12em;text-transform:uppercase;color:var(--teal);margin:0 0 4px}
+.panel h2{font:700 21px/1.2 var(--display);color:var(--navy);margin:0}
+.panel p{margin:0}
+.explain{font-size:16px;min-height:96px}
+.state{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;align-items:center;font-size:14px}
+.state b{color:var(--navy)}
+.state code{font:700 13px var(--mono);color:var(--teal)}
+.logbox{background:var(--code);color:var(--codeink);border-radius:8px;padding:10px 12px;min-height:84px}
+.logbox .eyebrow{color:#F4B66A}
+.logbox pre{margin:0;font:500 12px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.logbox pre .new{color:#FFB45A;font-weight:700}
+.logbox .note{font-size:14px;font-style:italic;margin-top:4px}
+.ask{background:var(--tint);border:1px solid var(--orange);border-radius:10px;padding:12px}
+.ask h3{margin:0 0 8px;font:700 16px var(--body);color:var(--ink)}
+.ask button{display:block;width:100%;text-align:left;margin-top:6px;font:600 15px var(--body);padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+.ask button.right{border-color:var(--good);background:var(--accent-soft)}
+.ask button.wrong{border-color:var(--bad)}
+.ask .fb{margin-top:8px;font-weight:600}
+.hidden{display:none}
+.variants{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:-4px 0 14px;font-size:14px;color:var(--muted)}
+.vbtn{font:600 14px var(--body);padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+.vbtn[aria-pressed="true"]{border-color:var(--orange);background:var(--tint)}
+.hunt{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;max-width:900px}
+.hunt h2{font:700 22px var(--display);color:var(--navy);margin:0 0 4px}
+.hline{display:block;width:100%;text-align:left;margin-top:8px;padding:9px 12px;border-radius:8px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);font:500 13px/1.45 var(--mono);cursor:pointer;word-break:break-all}
+.hline.flag{border-color:var(--orange);background:var(--tint)}
+.hline.ok{border-color:var(--good);background:var(--accent-soft)}
+.hline.bad{border-color:var(--bad);border-style:dashed}
+.why{font:400 14px/1.4 var(--body);color:var(--muted);margin:4px 4px 0 14px}
+.why b{color:var(--ink)}
+#hScore{font-weight:700;color:var(--navy)}
+.legend{margin:12px 4px 0;font-size:14px;color:var(--muted)}
+</style>
+<div class="wrap">
+  <header>
+    <h1>Packet flow explorer</h1>
+    <p>Watch two machines talk, one message at a time. Press Play, or Step through it.</p>
+  </header>
+  <div class="tabs" role="tablist" aria-label="Topic" id="tabs"></div>
+  <div class="variants hidden" id="variants"></div>
+  <section id="hunt" class="hunt hidden"><h2>Spot the anomaly</h2><p>This is a short extract from a firewall, proxy and DNS log. Click every line you think is suspicious, then press Check.</p><div id="huntLines"></div><div class="controls"><button class="btn primary" id="hCheck">Check</button><button class="btn" id="hReset">Reset</button><span id="hScore" aria-live="polite"></span></div></section>
+  <div class="grid hidden" id="mapSec">
+    <section>
+      <div class="stage">
+        <svg id="msvg" role="img" aria-label="Company network diagram. Click a device to learn about it."></svg>
+        <div class="variants" style="margin:10px 4px 0" id="mPaths"></div>
+        <div class="controls">
+          <button class="btn primary" id="mNext">Next hop</button>
+          <button class="btn" id="mAuto">Auto-play</button>
+          <button class="btn" id="mReset">Reset</button>
+          <button class="btn" id="mQuiz" style="margin-left:auto">Test me: which device logged it?</button>
+        </div>
+      </div>
+      <p class="legend">Click any device to see what it does and what it logs. Pick a journey, then press Next hop to follow a packet across the network.</p>
+    </section>
+    <aside class="panel" aria-live="polite">
+      <div><p class="eyebrow" id="mEye">Network map</p><h2 id="mTitle"></h2></div>
+      <p class="explain" id="mText"></p>
+      <div class="state" id="mKV"></div>
+      <div class="logbox"><p class="eyebrow" id="mLogT">Log written here</p><pre id="mLog"></pre><p class="note" id="mNote"></p></div>
+    </aside>
+  </div>
+  <div class="grid" id="gridMain">
+    <section>
+      <div class="stage">
+        <svg id="svg" role="img" aria-label="Animated diagram of packets travelling between machines"></svg>
+        <div class="controls">
+          <button class="btn" id="bBack">Back</button>
+          <button class="btn primary" id="bPlay">Play</button>
+          <button class="btn" id="bStep">Step</button>
+          <button class="btn" id="bReset">Reset</button>
+          <div class="ctl">
+            <label for="predict"><input type="checkbox" id="predict"> Predict first</label>
+            <label for="speed">Speed
+              <select id="speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+            </label>
+          </div>
+        </div>
+        <div class="dots" id="dots" aria-label="Jump to step"></div>
+      </div>
+      <p class="legend" id="legend"></p>
+    </section>
+    <aside class="panel" aria-live="polite">
+      <div>
+        <p class="eyebrow" id="pEye">Step</p>
+        <h2 id="pTitle"></h2>
+      </div>
+      <div id="askBox" class="ask hidden"></div>
+      <p class="explain" id="pText"></p>
+      <div id="fieldsWrap" class="hidden"><p class="eyebrow">Packet fields</p><div class="state" id="pFields"></div></div>
+      <div>
+        <p class="eyebrow" id="pStateTitle">State</p>
+        <div class="state" id="pState"></div>
+      </div>
+      <div class="logbox">
+        <p class="eyebrow">Log lines produced so far</p>
+        <pre id="pLog"></pre>
+        <p class="note" id="pNote"></p>
+      </div>
+    </aside>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+var NS="http://www.w3.org/2000/svg";
+var $=function(id){return document.getElementById(id)};
+var css=function(n){return getComputedStyle(document.documentElement).getPropertyValue(n).trim()};
+function el(tag,attrs,parent,text){var e=document.createElementNS(NS,tag);for(var k in (attrs||{}))e.setAttribute(k,attrs[k]);if(text!=null)e.textContent=text;if(parent)parent.appendChild(e);return e}
+var reduce=window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches;
+var svg=$("svg");
+
+/* ---------------- scene data ---------------- */
+var SCENES=[
+ {id:"stack",tab:"Protocol stack"},
+ {id:"tcp",tab:"TCP connection",kind:"flow",stateTitle:"TCP state",legend:"The firewall sits between the PCs and records each new connection. Orange is the current packet; grey arrows are history.",dy:50,dyD:78,
+  nodes:[{ic:"pc",name:"Client PC",ip:"10.0.7.14"},{ic:"fw",name:"Firewall",ip:"fw01"},{ic:"srv",name:"Web server",ip:"203.0.113.10"}],
+  intro:["TCP connection","Two machines open a connection, exchange data and close it. Press Play to watch.","Press Play or Step."],
+  steps:[
+   {a:[0,2,"SYN  seq=100"],text:"The client picks a random source port (51022) and asks the server's port 443 to open a connection. SYN means let's synchronise. The firewall allows it and starts tracking the session.",state:[["Client","SYN_SENT"],["Server","LISTEN"]],log:"2026-12-16 09:01:14 ALLOW tcp src=10.0.7.14 dst=203.0.113.10 dport=443"},
+   {a:[2,0,"SYN-ACK  ack=101"],text:"The server agrees (ACK) and sends its own SYN. The firewall matches this reply to the existing session, so no new log line appears.",state:[["Client","SYN_SENT"],["Server","SYN_RECEIVED"]],note:"No new line. Return traffic matches the session."},
+   {a:[0,2,"ACK"],text:"The client confirms. After three messages the connection is ESTABLISHED on both sides: this is the handshake.",state:[["Client","ESTABLISHED"],["Server","ESTABLISHED"]],note:"Still one connection, one log entry."},
+   {a:[0,2,"Data: request"],text:"Real data flows. On port 443 this is an encrypted web request: the firewall counts the bytes but cannot read the content.",state:[["Client","ESTABLISHED"],["Server","ESTABLISHED"]],note:"Content is hidden; only bytes and timing are visible."},
+   {a:[2,0,"Data + ACK: reply"],text:"The server sends the page in pieces and the client acknowledges each one. Lost pieces are re-sent: this is TCP's reliability.",state:[["Client","ESTABLISHED"],["Server","ESTABLISHED"]],note:"UDP would have no ACKs and no re-sends."},
+   {a:[0,2,"FIN, ACK"],text:"The client says it has finished sending (FIN). The server acknowledges and will close its side.",state:[["Client","FIN_WAIT"],["Server","CLOSE_WAIT"]],note:"FIN is a polite goodbye. RST would be an abrupt abort."},
+   {a:[2,0,"FIN, ACK"],text:"The server closes too. The connection ends, and many firewalls now write a summary line with byte counts.",state:[["Client","TIME_WAIT"],["Server","CLOSED"]],log:"2026-12-16 09:01:19 CLOSE tcp src=10.0.7.14 dst=203.0.113.10 dport=443 bytes_out=1480 bytes_in=48211"}
+  ]},
+ {id:"dns",tab:"DNS lookup",kind:"flow",stateTitle:"State",legend:"Only steps 1 and 5 touch your own network. Steps 2 to 4 are the resolver doing the legwork on the internet.",dy:50,dyD:78,
+  nodes:[{ic:"pc",name:"Your PC",ip:"10.0.7.14"},{ic:"db",name:"Resolver",ip:"10.0.0.2"},{ic:"globe",name:"Root",ip:"."},{ic:"globe",name:"TLD",ip:".com"},{ic:"book",name:"Authoritative",ip:"example.com"}],
+  intro:["DNS lookup","A name becomes an address by asking a chain of servers. Press Play to follow it.","Press Play or Step."],
+  steps:[
+   {a:[0,1,"Query (A?)"],text:"Your PC asks its resolver for the A record (the IPv4 address) of www.example.com, over UDP port 53. If the answer were cached, we would jump to step 5. Here it is not.",state:[["Your PC","waiting"],["Resolver","cache miss"]],note:"The resolver logs only when it answers (step 5)."},
+   {a:[1,2,"Query"],b:[2,1,"Ask .com"],text:"The resolver asks a root server. The root does not know the address but knows who runs .com, so it refers the resolver on.",state:[["Your PC","waiting"],["Resolver","asking root"]],note:"This traffic leaves the resolver, not your client."},
+   {a:[1,3,"Query"],b:[3,1,"Ask ns1.example.com"],text:"The .com servers do not hold the address, but they know which servers are responsible for example.com.",state:[["Your PC","waiting"],["Resolver","asking TLD"]],note:"Still invisible to a log on your own LAN."},
+   {a:[1,4,"A? www.example.com"],b:[4,1,"203.0.113.10  TTL 300"],text:"The authoritative server owns the record and gives the real answer, with a TTL: how long it may be cached.",state:[["Your PC","waiting"],["Resolver","got answer"]],note:"Only the authoritative server can say for sure."},
+   {a:[1,0,"203.0.113.10"],text:"The resolver returns the address and keeps a copy for 300 seconds. A repeat lookup is answered at step 1.",state:[["Your PC","has the IP"],["Resolver","cached 300 s"]],log:"2026-12-16 09:01:15 client=10.0.7.14 A www.example.com NOERROR"}
+  ]},
+ {id:"https",tab:"HTTPS via proxy",kind:"flow",stateTitle:"What can be seen",legend:"Observer means anyone on the wire or in the proxy who is not decrypting the traffic.",dy:50,dyD:78,
+  nodes:[{ic:"pc",name:"Browser PC",ip:"10.0.7.22"},{ic:"proxy",name:"Proxy",ip:"10.0.0.3"},{ic:"srv",name:"Web server",ip:"docs.example.com"}],
+  intro:["HTTPS through a proxy","What a proxy and the network can and cannot see. Press Play.","Press Play or Step."],
+  steps:[
+   {a:[0,1,"CONNECT docs.example.com:443"],text:"The browser asks the proxy to open a tunnel to the site. This request is plain text, so the proxy reads the host name and port.",state:[["Proxy sees","host + port"],["Hidden","nothing yet"]],note:"The proxy logs the tunnel when it closes."},
+   {a:[1,2,"TCP handshake"],b:[1,0,"200 tunnel ready"],text:"The proxy connects to the server (the TCP handshake you saw earlier) and tells the browser the tunnel is ready.",state:[["Proxy sees","host + port"],["Hidden","nothing yet"]],note:"Same SYN, SYN-ACK, ACK as before."},
+   {a:[0,2,"ClientHello (SNI)"],text:"The browser starts TLS through the tunnel, naming the site it wants (SNI) and the encryption it supports. This hello is still readable.",state:[["Observer sees","site name (SNI)"],["Hidden","URL, content"]],note:"Firewalls and IDS can read the SNI."},
+   {a:[2,0,"ServerHello + certificate"],text:"The server proves its identity with a certificate. The browser checks the name, dates and who signed it.",state:[["Observer sees","certificate"],["Hidden","URL, content"]],note:"Issuer, dates and names are visible."},
+   {a:[0,2,"Key exchange, Finished"],text:"Both sides agree on secret keys. From here on, everything is encrypted.",state:[["Observer sees","sizes + timing"],["Hidden","everything else"]],note:"No log line yet."},
+   {a:[0,2,"Encrypted: GET /report"],b:[2,0,"Encrypted: page"],text:"HTTP now runs inside TLS. The proxy never learns the page or the URL path. It only counts bytes and notes the time.",state:[["Observer sees","who, where, how much"],["Hidden","URL, cookies, page"]],log:"2026-12-16 09:02:40 user=pthakkar src=10.0.7.22 CONNECT docs.example.com:443 200 out=18211B"}
+  ]},
+ {id:"smb",tab:"SMB file share",kind:"flow",stateTitle:"State",legend:"Windows security events are written on the file server, not by the firewall.",dy:50,dyD:72,
+  nodes:[{ic:"pc",name:"Your PC",ip:"10.0.7.22"},{ic:"srv",name:"File server",ip:"10.0.5.20"}],
+  intro:["Opening a shared file","What happens, in order, when you open a file on a network share.","Press Play or Step."],
+  steps:[
+   {a:[0,1,"NEGOTIATE (dialects)"],b:[1,0,"SMB 3.1.1, signing"],text:"Client and server agree on the SMB version and security options. If both still allowed SMB1, an attacker could push them down to it.",state:[["Client","offers 2.0.2 to 3.1.1"],["Server","picks 3.1.1"]],log:"2026-12-16 09:10:02 ALLOW tcp src=10.0.7.22 dst=10.0.5.20 dport=445"},
+   {a:[0,1,"SESSION_SETUP (login)"],b:[1,0,"Logon OK"],text:"The user proves identity with Kerberos, or NTLM as a fallback. The server records a network logon.",state:[["Client","authenticating"],["Server","session created"]],log:"Windows event 4624: logon type 3 (network), account pthakkar"},
+   {a:[0,1,"TREE_CONNECT  \\\\fileserver\\finance"],b:[1,0,"Share connected"],text:"The client connects to one share. Connecting to an admin share such as C$ uses the same step, which is why IDS rules watch for it.",state:[["Client","share: finance"],["Server","access checked"]],log:"Windows event 5140: a network share object was accessed"},
+   {a:[0,1,"CREATE + READ report.xlsx"],b:[1,0,"File data"],text:"The client opens and reads the file. Individual file accesses are only logged if detailed file-share auditing is turned on.",state:[["Client","reading file"],["Server","sending data"]],note:"Event 5145 appears only if file-share auditing is enabled."},
+   {a:[0,1,"CLOSE + LOGOFF"],b:[1,0,"Session ended"],text:"The client closes the file and logs off. The session ends and the server records the logoff.",state:[["Client","disconnected"],["Server","session closed"]],log:"Windows event 4634: an account was logged off"}
+  ]}
+];
+
+
+function byId(id){return SCENES.filter(function(x){return x.id===id})[0]}
+SCENES.push({id:"hunt",tab:"Spot the anomaly",kind:"hunt"});
+(function(){
+ var T=byId("tcp");
+ T.steps[0].fields=[["Source port","51022"],["Dest port","443"],["Flags","SYN"],["Seq","100"]];
+ T.steps[1].fields=[["Source port","443"],["Dest port","51022"],["Flags","SYN, ACK"],["Seq / Ack","300 / 101"]];
+ T.steps[2].fields=[["Flags","ACK"],["Seq / Ack","101 / 301"]];
+ T.steps[5].fields=[["Flags","FIN, ACK"]];
+ T.variants=[
+  {name:"Normal connection"},
+  {name:"Closed port",intro:["Connecting to a closed port","What happens when nothing is listening. Press Play.","Press Play or Step."],legend:"Nobody is listening on port 8081, so the server itself refuses the connection.",steps:[
+   {a:[0,2,"SYN  dport=8081"],text:"The client tries port 8081, where no program is listening. The firewall allows the packet through.",state:[["Client","SYN_SENT"],["Server","no listener"]],fields:[["Dest port","8081"],["Flags","SYN"]],log:"2026-12-16 09:30:01 ALLOW tcp src=10.0.7.14 dst=203.0.113.10 dport=8081"},
+   {a:[2,0,"RST, ACK"],text:"The server's operating system answers at once with a reset (RST). The client sees connection refused.",state:[["Client","CLOSED (refused)"],["Server","no listener"]],fields:[["Flags","RST, ACK"]],note:"A scanner reads a fast RST as: port closed."}]},
+  {name:"Firewall drops it",intro:["A firewall drops the SYN","What a blocked port looks like from both sides. Press Play.","Press Play or Step."],legend:"Silence is the clue: a closed port answers with RST, a filtered port does not answer at all.",steps:[
+   {a:[0,1,"SYN  dport=3389"],text:"The client tries remote desktop (3389). The firewall checks its rules, finds none that allow it, and drops the packet without a reply.",state:[["Client","SYN_SENT"],["Firewall","drops it"]],fields:[["Dest port","3389"],["Flags","SYN"]],log:"2026-12-16 09:31:10 DENY tcp src=10.0.7.14 dst=203.0.113.10 dport=3389"},
+   {a:[0,1,"SYN  retry after 1 s"],text:"No answer, so the client retries. Each retry is another packet and another DENY line in the log.",state:[["Client","SYN_SENT"],["Firewall","drops it"]],log:"2026-12-16 09:31:11 DENY tcp src=10.0.7.14 dst=203.0.113.10 dport=3389"},
+   {a:[0,1,"SYN  retry after 3 s"],text:"Still nothing. After several retries the client gives up with a timeout. A scanner reads silence as filtered: something is blocking the port.",state:[["Client","timeout"],["Firewall","drops it"]],log:"2026-12-16 09:31:14 DENY tcp src=10.0.7.14 dst=203.0.113.10 dport=3389"}]},
+  {name:"Port scan",intro:["A port scan","One source probing many ports. Press Play and watch the pattern.","Press Play or Step."],legend:"Open, closed and filtered ports all answer differently, which is how a scanner maps a server.",nodes:[{ic:"pc",name:"Attacker",ip:"203.0.113.45"},{ic:"fw",name:"Firewall",ip:"fw01"},{ic:"srv",name:"Target",ip:"10.0.5.11"}],steps:[
+   {a:[0,2,"SYN :22"],b:[2,0,"RST (closed)"],text:"The attacker probes port 22. A fast RST tells it the port is closed.",state:[["Port 22","closed"],["Attacker learns","host is up"]],log:"09:41:00 ALLOW tcp src=203.0.113.45 dst=10.0.5.11 dport=22"},
+   {a:[0,2,"SYN :80"],b:[2,0,"SYN-ACK (open)"],text:"Port 80 answers with SYN-ACK: a web server is listening. The scanner resets the connection instead of finishing it.",state:[["Port 80","open"],["Attacker learns","web service"]],log:"09:41:01 ALLOW tcp src=203.0.113.45 dst=10.0.5.11 dport=80"},
+   {a:[0,1,"SYN :445"],text:"No reply: the firewall dropped it. The port is filtered, and the attacker has just learned that something is protecting it.",state:[["Port 445","filtered"],["Attacker learns","a firewall exists"]],log:"09:41:02 DENY tcp src=203.0.113.45 dst=10.0.5.11 dport=445"},
+   {a:[0,1,"SYN :3389"],text:"Another port, another second, the same source. Keep going and the log fills with DENY lines from one address.",state:[["Port 3389","filtered"],["Pattern","one source, many ports"]],log:"09:41:03 DENY tcp src=203.0.113.45 dst=10.0.5.11 dport=3389"},
+   {a:[0,1,"SYN :8080"],text:"In the log, a scan looks like one source touching many different destination ports within seconds. Count dport values per source to find it.",state:[["Port 8080","filtered"],["Detect with","count dport per src"]],log:"09:41:04 DENY tcp src=203.0.113.45 dst=10.0.5.11 dport=8080"}]}
+ ];
+ var D=byId("dns");
+ D.variants=[
+  {name:"Cache miss"},
+  {name:"Cache hit",intro:["A cached answer","The resolver already knows the answer. Press Play.","Press Play or Step."],legend:"A cache hit is why repeated lookups are fast, until the TTL runs out.",nodes:[{ic:"pc",name:"Your PC",ip:"10.0.7.14"},{ic:"db",name:"Resolver",ip:"10.0.0.2"}],steps:[
+   {a:[0,1,"Query (A?)"],text:"The same question as before, www.example.com, a few seconds after the last lookup.",state:[["Resolver","checks cache"],["Cache","hit, TTL 291 s left"]]},
+   {a:[1,0,"203.0.113.10 (cached)"],text:"The resolver answers straight from memory. No root, TLD or authoritative servers are involved, so it takes about a millisecond.",state:[["Your PC","has the IP"],["Resolver","served from cache"]],log:"2026-12-16 09:01:20 client=10.0.7.14 A www.example.com NOERROR cached"}]},
+  {name:"DNS tunneling",intro:["DNS tunneling","Malware hides data inside DNS names. Press Play.","Press Play or Step."],legend:"DNS is rarely blocked, which makes it a favourite channel for sneaking data out.",nodes:[{ic:"pc",name:"Infected PC",ip:"10.8.0.23"},{ic:"db",name:"Resolver",ip:"10.0.0.2"},{ic:"srv",name:"Attacker NS",ip:"tunnel-c2.example.net"}],steps:[
+   {a:[0,1,"TXT aGVsbG8…tunnel-c2"],text:"Malware hides stolen data in the sub-domain of a lookup. The name looks like random text and is very long.",state:[["Name length","212 characters"],["Record type","TXT"]],log:"2026-12-16 09:50:01 client=10.8.0.23 TXT aGVsbG8gd29ybGQ...tunnel-c2.example.net len=212"},
+   {a:[1,2,"Forwarded query"],b:[2,1,"TXT: cmd=next"],text:"The resolver forwards it, as it would any lookup, to the attacker's name server. That server reads the hidden data and replies with new instructions inside the TXT answer.",state:[["Attacker","receives data"],["Attacker","sends commands"]],note:"Only the resolver's own log sees this hop."},
+   {a:[1,0,"TXT answer"],text:"The reply travels back to the infected PC. To the firewall, this looks like ordinary DNS.",state:[["Infected PC","has instructions"],["Firewall","sees normal DNS"]]},
+   {a:[0,1,"TXT bW9yZQ…tunnel-c2"],text:"A few seconds later the next chunk goes out. Many unique, long names under one domain is the pattern to hunt for.",state:[["Pattern","repeating, unique, long"],["Detect with","count names per domain"]],log:"2026-12-16 09:50:06 client=10.8.0.23 TXT bW9yZSBkYXRh...tunnel-c2.example.net len=208"}]}
+ ];
+ var S=byId("smb");
+ S.variants=[
+  {name:"Normal file access"},
+  {name:"Lateral movement",intro:["Lateral movement over SMB","One machine reaching for many servers. Press Play.","Press Play or Step."],legend:"Admin shares such as ADMIN$ are a normal admin tool and a favourite attacker route.",nodes:[{ic:"pc",name:"Compromised PC",ip:"10.8.0.23"},{ic:"srv",name:"Server A",ip:"10.0.5.20"},{ic:"srv",name:"Server B",ip:"10.0.5.31"},{ic:"srv",name:"Server C",ip:"10.0.5.44"}],steps:[
+   {a:[0,1,"TREE_CONNECT ADMIN$"],b:[1,0,"Connected"],text:"The attacker, using stolen credentials, connects to the hidden administrative share on Server A.",state:[["Account","rkumar"],["Share","ADMIN$"]],log:"Windows event 5140 on 10.0.5.20: share ADMIN$ accessed by rkumar from 10.8.0.23"},
+   {a:[0,2,"TREE_CONNECT ADMIN$"],b:[2,0,"Connected"],text:"Seconds later the same account, from the same machine, tries Server B.",state:[["Account","rkumar"],["Servers touched","2"]],log:"Windows event 5140 on 10.0.5.31: share ADMIN$ accessed by rkumar from 10.8.0.23"},
+   {a:[0,3,"TREE_CONNECT ADMIN$"],text:"And Server C. One source reaching many servers in minutes, over admin shares, is lateral movement. A normal user opens one file server at a time.",state:[["Servers touched","3"],["Detect with","one src, many dst :445"]],log:"Windows event 5140 on 10.0.5.44: share ADMIN$ accessed by rkumar from 10.8.0.23"}]}
+ ];
+})();
+
+/* ---------------- shared UI ---------------- */
+var cur=null,n=0,playing=false,busy=false,token=0,speed=1,predict=false,timer=null,pending=null;
+function dur(ms){return reduce?30:ms/speed}
+function setPanel(eye,title,text,state,stateTitle,logs,note,newLog,fields){
+  $("pEye").textContent=eye;$("pTitle").textContent=title;$("pText").textContent=text;$("pStateTitle").textContent=stateTitle||"State";
+  var st=$("pState");st.innerHTML="";
+  (state||[]).forEach(function(r){var b=document.createElement("b");b.textContent=r[0];var c=document.createElement("code");c.textContent=r[1];st.appendChild(b);st.appendChild(c)});
+  var pre=$("pLog");pre.innerHTML="";
+  if(!logs||!logs.length){pre.textContent="None yet."}
+  else logs.forEach(function(l,i){var s=document.createElement("span");if(i===logs.length-1&&newLog)s.className="new";s.textContent=l+(i<logs.length-1?"\n":"");pre.appendChild(s)});
+  $("pNote").textContent=note||"";
+  var fw=$("fieldsWrap"),pf=$("pFields");pf.innerHTML="";
+  if(fields&&fields.length){fw.classList.remove("hidden");fields.forEach(function(r){var b=document.createElement("b");b.textContent=r[0];var c=document.createElement("code");c.textContent=r[1];pf.appendChild(b);pf.appendChild(c)})}
+  else fw.classList.add("hidden");
+}
+function buildDots(){var d=$("dots");d.innerHTML="";
+  for(var i=1;i<=cur.total;i++){(function(i){var b=document.createElement("button");b.className="dot";b.textContent=i;b.setAttribute("aria-label","Go to step "+i);b.dataset.i=i;b.onclick=function(){stopAll();n=i;cur.show(n);ui()};d.appendChild(b)})(i)}}
+function ui(){
+  var ds=$("dots").children;
+  for(var i=0;i<ds.length;i++){ds[i].className="dot"+(i+1<n?" done":(i+1===n?" now":""))}
+  $("bBack").disabled=n<=0;$("bStep").disabled=n>=cur.total||busy;
+  $("bPlay").textContent=playing?"Pause":(n>=cur.total?"Replay":"Play");
+}
+function stopAll(){token++;playing=false;busy=false;pending=null;clearTimeout(timer);$("askBox").classList.add("hidden");if(cur&&cur.cancel)cur.cancel()}
+function next(){
+  if(busy||pending)return;
+  if(n>=cur.total){playing=false;ui();return}
+  var q=predict&&cur.ask?cur.ask(n):null;
+  if(q){showAsk(q);return}
+  doStep();
+}
+function doStep(){
+  var my=token;busy=true;ui();
+  cur.animate(n,function(){
+    if(my!==token)return;
+    n++;busy=false;cur.show(n);ui();
+    if(playing){timer=setTimeout(function(){if(my===token)next()},dur(900))}
+  },my);
+}
+function showAsk(q){
+  var box=$("askBox");box.classList.remove("hidden");box.innerHTML="";
+  var h=document.createElement("h3");h.textContent="Predict: "+q.q;box.appendChild(h);
+  var done=false;
+  q.opts.forEach(function(o,i){var b=document.createElement("button");b.textContent=o;
+    b.onclick=function(){if(done)return;done=true;
+      b.className=(i===q.correct?"right":"wrong");
+      box.children[q.correct+1].className="right";
+      var fb=document.createElement("div");fb.className="fb";fb.textContent=i===q.correct?"Correct. Watch it happen.":"Not quite. Watch what really happens.";box.appendChild(fb);
+      pending=true;var my=token;
+      setTimeout(function(){if(my!==token)return;pending=null;box.classList.add("hidden");doStep()},dur(1200)+400);
+    };box.appendChild(b)});
+}
+$("bPlay").onclick=function(){
+  if(playing){stopAll();ui();return}
+  if(n>=cur.total){stopAll();n=0;cur.show(0)}
+  playing=true;ui();next();
+};
+$("bStep").onclick=function(){if(busy||pending)return;playing=false;next()};
+$("bBack").onclick=function(){stopAll();n=Math.max(0,n-1);cur.show(n);ui()};
+$("bReset").onclick=function(){stopAll();n=0;cur.show(0);ui()};
+$("speed").onchange=function(){speed=parseFloat(this.value)};
+$("predict").onchange=function(){predict=this.checked};
+
+/* ---------------- generic sequence-diagram scene ---------------- */
+function iconPath(g,type,x,y){
+  var s={stroke:css("--navy"),"stroke-width":2.5,fill:"none","stroke-linecap":"round","stroke-linejoin":"round"};
+  function A(t,a){var o={};for(var k in s)o[k]=s[k];for(var k2 in a)o[k2]=a[k2];return el(t,o,g)}
+  if(type==="pc"){A("rect",{x:x-17,y:y-15,width:34,height:23,rx:3});A("line",{x1:x-11,y1:y+15,x2:x+11,y2:y+15});A("line",{x1:x,y1:y+8,x2:x,y2:y+15})}
+  else if(type==="srv"||type==="auth"){for(var i=0;i<3;i++)A("rect",{x:x-16,y:y-17+i*12,width:32,height:9,rx:2});}
+  else if(type==="fw"){A("rect",{x:x-17,y:y-15,width:34,height:30,rx:2});A("line",{x1:x-17,y1:y-5,x2:x+17,y2:y-5});A("line",{x1:x-17,y1:y+5,x2:x+17,y2:y+5});A("line",{x1:x,y1:y-15,x2:x,y2:y-5});A("line",{x1:x-8,y1:y-5,x2:x-8,y2:y+5});A("line",{x1:x+8,y1:y-5,x2:x+8,y2:y+5});A("line",{x1:x,y1:y+5,x2:x,y2:y+15})}
+  else if(type==="proxy"){A("path",{d:"M"+(x-16)+" "+(y-14)+" L"+(x+16)+" "+(y-14)+" L"+(x+4)+" "+y+" L"+(x+4)+" "+(y+15)+" L"+(x-4)+" "+(y+11)+" L"+(x-4)+" "+y+" Z"})}
+  else if(type==="db"){A("ellipse",{cx:x,cy:y-11,rx:15,ry:5});A("path",{d:"M"+(x-15)+" "+(y-11)+" L"+(x-15)+" "+(y+10)+" A15 5 0 0 0 "+(x+15)+" "+(y+10)+" L"+(x+15)+" "+(y-11)});}
+  else if(type==="sw"){A("rect",{x:x-17,y:y-9,width:34,height:18,rx:3});A("line",{x1:x-9,y1:y-2,x2:x+9,y2:y-2});A("line",{x1:x-9,y1:y+4,x2:x+9,y2:y+4})}
+  else if(type==="ids"){A("path",{d:"M"+(x-17)+" "+y+" Q"+x+" "+(y-15)+" "+(x+17)+" "+y+" Q"+x+" "+(y+15)+" "+(x-17)+" "+y+" Z"});A("circle",{cx:x,cy:y,r:4})}
+  else if(type==="lock"){A("rect",{x:x-12,y:y-3,width:24,height:18,rx:3});A("path",{d:"M"+(x-7)+" "+(y-3)+" L"+(x-7)+" "+(y-9)+" A7 7 0 0 1 "+(x+7)+" "+(y-9)+" L"+(x+7)+" "+(y-3)})}
+  else if(type==="globe"){A("circle",{cx:x,cy:y,r:15});A("ellipse",{cx:x,cy:y,rx:6,ry:15});A("line",{x1:x-15,y1:y,x2:x+15,y2:y})}
+  else if(type==="book"){A("rect",{x:x-14,y:y-16,width:28,height:32,rx:2});A("line",{x1:x-8,y1:y-8,x2:x+8,y2:y-8});A("line",{x1:x-8,y1:y,x2:x+8,y2:y});A("line",{x1:x-8,y1:y+8,x2:x+2,y2:y+8})}
+}
+function textW(t,px){return t.length*px*0.56+18}
+function makeFlow(sc){
+  var W=760,H=420,X0=95,X1=665,N=sc.nodes.length;
+  var xs=sc.nodes.map(function(_,i){return N===1?(X0+X1)/2:X0+i*(X1-X0)/(N-1)});
+  var ys=[],y=160;sc.steps.forEach(function(st){ys.push(y);y+=st.b?sc.dyD:sc.dy});H=Math.max(380,y+(sc.steps[sc.steps.length-1].b?36:0)-sc.dy+60);
+  var colA,colB,hist,muted,line;
+  var root,arrowsG,liveG;
+  function colors(){colA=css("--orange");colB=css("--teal");hist=css("--muted");muted=css("--line");line=css("--navy")}
+  function arrow(parent,from,to,yy,label,color,w,bold,idx){
+    var x1=xs[from],x2=xs[to],d=x2>x1?1:-1;
+    el("line",{x1:x1,y1:yy,x2:x2-d*8,y2:yy,stroke:color,"stroke-width":w,"stroke-linecap":"round"},parent);
+    el("path",{d:"M"+x2+" "+yy+" L"+(x2-d*10)+" "+(yy-5.5)+" L"+(x2-d*10)+" "+(yy+5.5)+" Z",fill:color},parent);
+    var t=el("text",{x:(x1+x2)/2,y:yy-9,"text-anchor":"middle","font-size":13,"font-weight":bold?700:600,fill:bold?color:hist,"font-family":"Source Sans 3, Calibri, sans-serif"},parent,label);
+    t.style.paintOrder="stroke";t.setAttribute("stroke",css("--panel"));t.setAttribute("stroke-width","4");t.setAttribute("stroke-linejoin","round");
+    if(idx!=null){var hit=el("rect",{x:Math.min(x1,x2),y:yy-22,width:Math.abs(x2-x1),height:34,fill:"transparent"},parent);hit.setAttribute("style","cursor:pointer");hit.addEventListener("click",function(){stopAll();n=idx+1;cur.show(n);ui()});el("title",{},hit,"Click to jump to this step")}
+  }
+  var self={total:sc.steps.length};
+  function build(){
+    colors();svg.innerHTML="";svg.setAttribute("viewBox","0 0 "+W+" "+H);
+    root=el("g",{},svg);
+    sc.nodes.forEach(function(nd,i){
+      el("circle",{cx:xs[i],cy:50,r:30,fill:css("--accent-soft"),stroke:css("--line"),"stroke-width":1.5},root);
+      iconPath(el("g",{},root),nd.ic,xs[i],50);
+      el("text",{x:xs[i],y:101,"text-anchor":"middle","font-size":14,"font-weight":700,fill:css("--navy"),"font-family":"Source Sans 3, Calibri, sans-serif"},root,nd.name);
+      el("text",{x:xs[i],y:118,"text-anchor":"middle","font-size":12,fill:css("--muted"),"font-family":"JetBrains Mono, Courier New, monospace"},root,nd.ip);
+      el("line",{x1:xs[i],y1:130,x2:xs[i],y2:H-14,stroke:css("--line"),"stroke-width":2,"stroke-dasharray":"6 6"},root);
+    });
+    arrowsG=el("g",{},root);liveG=el("g",{},root);
+  }
+  function panelFor(i,anim){
+    if(i<0){setPanel("Ready",sc.intro[0],sc.intro[1],[],sc.stateTitle,[],sc.intro[2]);return}
+    var st=sc.steps[i],logs=[];
+    for(var j=0;j<=i;j++)if(sc.steps[j].log)logs.push(sc.steps[j].log);
+    setPanel("Step "+(i+1)+" of "+sc.steps.length,st.a[2]+(st.b?"  /  "+st.b[2]:""),st.text,st.state,sc.stateTitle,logs,st.log?"":(st.note||""),!!st.log,st.fields);
+  }
+  self.show=function(k){
+    if(!root||root.ownerSVGElement!==svg)build();
+    arrowsG.innerHTML="";liveG.innerHTML="";
+    for(var j=0;j<k;j++){
+      var st=sc.steps[j],c=j===k-1;
+      arrow(arrowsG,st.a[0],st.a[1],ys[j],st.a[2],c?colA:hist,c?3:1.8,c,j);
+      if(st.b)arrow(arrowsG,st.b[0],st.b[1],ys[j]+36,st.b[2],c?colB:hist,c?3:1.8,c,j);
+    }
+    panelFor(k-1);
+  };
+  function travel(from,to,yy,label,color,done,my){
+    var x1=xs[from],x2=xs[to],d=x2>x1?1:-1,t0=null,D=dur(950);
+    var g=el("g",{},liveG);
+    var ln=el("line",{x1:x1,y1:yy,x2:x1,y2:yy,stroke:color,"stroke-width":3,"stroke-linecap":"round"},g);
+    var w=textW(label,13);
+    var pill=el("g",{},g);
+    el("rect",{x:-w/2,y:-13,width:w,height:26,rx:13,fill:color},pill);
+    el("text",{x:0,y:5,"text-anchor":"middle","font-size":13,"font-weight":700,fill:"#1A1A2E","font-family":"Source Sans 3, Calibri, sans-serif"},pill,label);
+    function frame(ts){
+      if(my!==token)return;
+      if(t0===null)t0=ts;
+      var p=Math.min(1,(ts-t0)/D),e=p<.5?2*p*p:1-Math.pow(-2*p+2,2)/2,x=x1+(x2-x1)*e;
+      pill.setAttribute("transform","translate("+x+","+yy+")");
+      ln.setAttribute("x2",x-d*0);
+      if(p<1)requestAnimationFrame(frame);else{done()}
+    }
+    pill.setAttribute("transform","translate("+x1+","+yy+")");
+    requestAnimationFrame(frame);
+  }
+  self.animate=function(k,done,my){
+    if(!root||root.ownerSVGElement!==svg)build();
+    arrowsG.innerHTML="";liveG.innerHTML="";
+    for(var j=0;j<k;j++){var s0=sc.steps[j];arrow(arrowsG,s0.a[0],s0.a[1],ys[j],s0.a[2],hist,1.8,false);if(s0.b)arrow(arrowsG,s0.b[0],s0.b[1],ys[j]+36,s0.b[2],hist,1.8,false)}
+    var st=sc.steps[k];
+    var logsBefore=[];for(var q=0;q<k;q++)if(sc.steps[q].log)logsBefore.push(sc.steps[q].log);
+    var logsNow=logsBefore.slice();if(st.log)logsNow.push(st.log);
+    setPanel("Step "+(k+1)+" of "+sc.steps.length,st.a[2]+(st.b?"  /  "+st.b[2]:""),st.text,st.state,sc.stateTitle,logsNow,st.log?"":(st.note||""),!!st.log,st.fields);
+    travel(st.a[0],st.a[1],ys[k],st.a[2],colA,function(){
+      if(my!==token)return;
+      if(st.b){travel(st.b[0],st.b[1],ys[k]+36,st.b[2],colB,function(){done()},my)}else done();
+    },my);
+  };
+  self.ask=function(k){
+    var st=sc.steps[k],a=st.a,names=sc.nodes.map(function(x){return x.name});
+    var right=names[a[0]]+" sends to "+names[a[1]];
+    var opts=[right,names[a[1]]+" sends to "+names[a[0]]];
+    for(var i=0;i<names.length;i++)for(var j=0;j<names.length;j++){
+      if(i!==j&&opts.length<3){var s=names[i]+" sends to "+names[j];if(opts.indexOf(s)<0)opts.push(s)}}
+    if(opts.length<3)opts.push("Nothing: the exchange is over");
+    var order=[(k)%3,(k+1)%3,(k+2)%3],shuf=order.map(function(i){return opts[i]});
+    return {q:"who sends the next message?",opts:shuf,correct:shuf.indexOf(right)};
+  };
+  self.cancel=function(){};
+  self.rebuild=function(){build()};
+  return self;
+}
+
+/* ---------------- protocol stack scene ---------------- */
+function makeStack(){
+  var W=800,H=560;
+  var LAYERS=[["Application","Browser, DNS, SMB","#0B3D63"],["Transport","TCP / UDP, ports","#14577F"],["Internet","IP, routing","#1C7293"],["Network access","Ethernet, Wi-Fi, MAC","#3F8CAD"]];
+  var PCX=[10,490],PWd=300,RY0=108,RP=92,RH=80;
+  var packetX=[86,714];
+  function rowY(r){return RY0+r*RP+RH/2}
+  var ROUTER={x:400,y:rowY(3)};
+  var STEPS=[
+   {pos:["A",0],layers:1,title:"Person A types a URL",text:"Person A types www.example.com. The browser (Application layer) builds a request, GET /. DNS has already turned the name into 203.0.113.10.",state:[["Layer","Application"],["Packet","data only"]],tag:["A0","www.example.com"]},
+   {pos:["A",1],layers:2,title:"Transport adds ports",text:"The Transport layer adds a TCP header: source port 51022, destination port 443. The port says which program on the far PC should receive this.",state:[["Layer","Transport"],["Packet","data + TCP"]],tag:["A1","ports 51022 → 443"],ask:{q:"which address does the Transport layer add?",opts:["Port numbers","IP addresses","MAC addresses"],correct:0}},
+   {pos:["A",2],layers:3,title:"Internet adds IP addresses",text:"The Internet layer adds an IP header: from 10.0.7.14 to 203.0.113.10. These two addresses stay the same all the way to PC B.",state:[["Layer","Internet"],["Packet","data + TCP + IP"]],tag:["A2","IP 10.0.7.14 →\n203.0.113.10"],ask:{q:"which address does the Internet layer add?",opts:["MAC addresses","IP addresses","Port numbers"],correct:1}},
+   {pos:["A",3],layers:4,title:"Network access adds MACs",text:"The network card wraps it in a frame. The destination MAC is the next hop, the router, not PC B. Now the packet is ready for the wire.",state:[["Layer","Network access"],["Packet","a full frame"]],tag:["A3","MAC: PC A →\nRouter"],ask:{q:"whose MAC address is the destination in this frame?",opts:["The router (next hop)","PC B directly","The web server's program"],correct:0}},
+   {pos:["R",0],layers:4,title:"Frame crosses the wire",text:"Only now does anything leave the PC. The frame travels over Ethernet or Wi-Fi to the router.",state:[["Where","on the wire"],["Packet","a full frame"]],tag:null},
+   {pos:["R",0],layers:4,rewrite:true,title:"Router rewrites the MAC",text:"The router removes the old MAC header and adds a new one for the next hop: Router → PC B. The IP header is untouched.",state:[["Changed","MAC addresses"],["Unchanged","IP, ports"]],tag:["R","MAC: Router →\nPC B"],ask:{q:"what does the router change?",opts:["IP addresses","MAC addresses","Port numbers"],correct:1}},
+   {pos:["B",3],layers:3,title:"PC B strips the MAC",text:"PC B's network card sees its own MAC as the destination, removes the frame header and passes the rest up.",state:[["Layer","Network access"],["Packet","data + TCP + IP"]],tag:["B3","MAC matched,\nheader removed"]},
+   {pos:["B",2],layers:2,title:"Internet strips the IP",text:"The Internet layer sees its own IP address as the destination and removes the IP header.",state:[["Layer","Internet"],["Packet","data + TCP"]],tag:["B2","IP matched,\nheader removed"]},
+   {pos:["B",1],layers:1,title:"Transport reads the port",text:"The Transport layer reads destination port 443 and knows which program gets the data: the web server.",state:[["Layer","Transport"],["Packet","data only"]],tag:["B1","port 443 →\nweb server"]},
+   {pos:["B",0],layers:1,title:"Application delivers it",text:"The web application receives GET / and replies. The answer travels back the same way in reverse, and Person B sees the page.",state:[["Layer","Application"],["Packet","data only"]],tag:["B0","GET / delivered"]}
+  ];
+  var self={total:STEPS.length};
+  var g,pk,rings=[],tagEls={},raf=null,lastPos=null;
+  function P(p){if(p[0]==="R")return{x:ROUTER.x,y:ROUTER.y};return{x:packetX[p[0]==="A"?0:1],y:rowY(p[1])}}
+  function build(){
+    svg.innerHTML="";svg.setAttribute("viewBox","0 0 "+W+" "+H);
+    var fontB="Source Sans 3, Calibri, sans-serif";
+    g=el("g",{},svg);
+    [0,1].forEach(function(p){
+      var x=PCX[p];
+      el("circle",{cx:x+PWd/2,cy:34,r:20,fill:"#E8871E"},g);
+      el("circle",{cx:x+PWd/2,cy:28,r:6,fill:"#fff"},g);
+      el("path",{d:"M"+(x+PWd/2-11)+" 46 Q"+(x+PWd/2)+" 33 "+(x+PWd/2+11)+" 46 Z",fill:"#fff"},g);
+      el("text",{x:x+PWd/2+30,y:30,"font-size":14,"font-weight":700,fill:css("--navy"),"font-family":fontB},g,p?"Person B":"Person A");
+      el("text",{x:x+PWd/2+30,y:47,"font-size":12.5,fill:css("--muted"),"font-family":fontB},g,p?"reads the page":"types a URL");
+      el("rect",{x:x,y:68,width:PWd,height:RY0+4*RP-RP+RH-68+10,rx:12,fill:css("--panel"),stroke:css("--line"),"stroke-width":1.5},g);
+      el("text",{x:x+14,y:88,"font-size":13,"font-weight":700,fill:css("--teal"),"font-family":fontB},g,p?"PC B: data goes UP the stack":"PC A: data goes DOWN the stack");
+      LAYERS.forEach(function(l,i){
+        el("rect",{x:x+10,y:RY0+i*RP,width:PWd-20,height:RH,rx:8,fill:l[2],opacity:.14},g);
+        el("rect",{x:x+10,y:RY0+i*RP,width:5,height:RH,rx:2.5,fill:l[2]},g);
+        el("text",{x:p?x+16:x+158,y:RY0+i*RP+17,"text-anchor":"start","font-size":13,"font-weight":700,fill:css("--ink"),"font-family":fontB},g,l[0]);
+        el("text",{x:p?x+16:x+158,y:RY0+i*RP+32,"text-anchor":"start","font-size":11,fill:css("--muted"),"font-family":fontB},g,l[1]);
+      });
+    });
+    // wire + router
+    var wy=ROUTER.y;
+    el("line",{x1:PCX[0]+PWd,y1:wy,x2:PCX[1],y2:wy,stroke:"#E8871E","stroke-width":3.5,opacity:.55},g);
+    el("circle",{cx:ROUTER.x,cy:wy,r:26,fill:css("--accent-soft"),stroke:css("--teal"),"stroke-width":2},g);
+    el("rect",{x:ROUTER.x-15,y:wy-6,width:30,height:12,rx:3,fill:"none",stroke:css("--navy"),"stroke-width":2.5},g);
+    el("line",{x1:ROUTER.x-8,y1:wy-6,x2:ROUTER.x-12,y2:wy-15,stroke:css("--navy"),"stroke-width":2.5,"stroke-linecap":"round"},g);
+    el("line",{x1:ROUTER.x+8,y1:wy-6,x2:ROUTER.x+12,y2:wy-15,stroke:css("--navy"),"stroke-width":2.5,"stroke-linecap":"round"},g);
+    el("text",{x:ROUTER.x,y:wy+44,"text-anchor":"middle","font-size":13,"font-weight":700,fill:css("--navy"),"font-family":fontB},g,"Router");
+    // tags
+    tagEls={};
+    var tagPos={R:[ROUTER.x,wy-40,"middle"]};
+    for(var ri=0;ri<4;ri++){tagPos["A"+ri]=[PCX[0]+158,RY0+ri*RP+52,"start"];tagPos["B"+ri]=[PCX[1]+16,RY0+ri*RP+52,"start"]}
+    for(var k in tagPos){var p=tagPos[k];
+      var t=el("text",{x:p[0],y:p[1],"text-anchor":p[2],"font-size":11.5,"font-weight":700,fill:css("--orange-ink"),"font-family":"JetBrains Mono, Courier New, monospace",opacity:0},g,"");
+      t.style.transition="opacity .4s";tagEls[k]=t}
+    // packet
+    pk=el("g",{opacity:0},g);pk.style.transition="opacity .3s";
+    var dims=[[60,22],[88,38],[116,54],[144,70]],cols=["#E8871E","#14577F","#1C7293","#3F8CAD"];
+    rings=[];
+    for(var i=3;i>=0;i--){var r=el("rect",{x:-dims[i][0]/2,y:-dims[i][1]/2,width:dims[i][0],height:dims[i][1],rx:i?7:5,fill:cols[i],stroke:css("--panel"),"stroke-width":1.5},pk);r.style.transition="opacity .35s";rings[i]=r}
+    el("text",{x:0,y:4,"text-anchor":"middle","font-size":12,"font-weight":700,fill:"#1A1A2E","font-family":"JetBrains Mono, Courier New, monospace"},pk,"GET /");
+    pk.style.transitionProperty="opacity";
+  }
+  function setLayers(c){for(var i=0;i<4;i++){rings[i].style.opacity=i<c?1:0}}
+  function setTags(k){
+    for(var key in tagEls){tagEls[key].setAttribute("opacity",0);tagEls[key].textContent=""}
+    for(var j=0;j<=k;j++){var t=STEPS[j].tag;if(t){var te=tagEls[t[0]];te.textContent="";var lines=t[1].split("\n");lines.forEach(function(ln,li){var ts=el("tspan",{x:te.getAttribute("x"),dy:li?14:0},te,ln)});te.setAttribute("opacity",1)}}
+  }
+  function place(pos,instant){var p=P(pos);pk.setAttribute("transform","translate("+p.x+","+p.y+")")}
+  function panel(k){
+    if(k<0){setPanel("Ready","Two people, two PCs","Follow one request from Person A down PC A's stack, across the wire and up PC B's stack. Each layer adds or removes its own header.",[],"Where we are",[],"Press Play or Step.");return}
+    var s=STEPS[k];setPanel("Step "+(k+1)+" of "+STEPS.length,s.title,s.text,s.state,"Where we are",[],"The firewall log uses IP and port. A switch uses the MAC. DNS lives in the Application layer.");
+  }
+  self.show=function(k){
+    build();
+    if(k<=0){pk.setAttribute("opacity",0);setLayers(1);place(["A",0]);setTags(-1);panel(-1);lastPos=null;return}
+    var s=STEPS[k-1];pk.setAttribute("opacity",1);pk.style.opacity=1;place(s.pos);setLayers(s.layers);setTags(k-1);panel(k-1);lastPos=s.pos;
+  };
+  self.cancel=function(){if(raf)cancelAnimationFrame(raf)};
+  self.animate=function(k,done,my){
+    if(!g||!g.isConnected||!pk)build();
+    var s=STEPS[k];panel(k);
+    var from=k===0?null:STEPS[k-1].pos;
+    var prevLayers=k===0?1:STEPS[k-1].layers;
+    setLayers(prevLayers);setTags(k-1);
+    pk.setAttribute("opacity",1);pk.style.opacity=1;
+    var target=P(s.pos),start=from?P(from):target;
+    var moves=!from||from[0]!==s.pos[0]||from[1]!==s.pos[1];
+    var D=moves?dur(900):dur(300),t0=null;
+    function after(){
+      if(my!==token)return;
+      setLayers(s.layers);setTags(k);
+      if(s.rewrite){rings[3].style.opacity=0;setTimeout(function(){if(my===token)rings[3].style.opacity=1},dur(300))}
+      setTimeout(function(){if(my===token)done()},dur(s.rewrite?900:650));
+    }
+    if(!moves){after();return}
+    function frame(ts){
+      if(my!==token)return;
+      if(t0===null)t0=ts;
+      var p=Math.min(1,(ts-t0)/D),e=p<.5?2*p*p:1-Math.pow(-2*p+2,2)/2;
+      pk.setAttribute("transform","translate("+(start.x+(target.x-start.x)*e)+","+(start.y+(target.y-start.y)*e)+")");
+      if(p<1)raf=requestAnimationFrame(frame);else after();
+    }
+    raf=requestAnimationFrame(frame);
+  };
+  self.ask=function(k){var a=STEPS[k].ask;return a?{q:a.q,opts:a.opts,correct:a.correct}:null};
+  self.rebuild=function(){};
+  return self;
+}
+
+/* ---------------- tabs ---------------- */
+var huntOn=false;
+function renderVariants(sc,vi){
+  var v=$("variants");v.innerHTML="";
+  if(!sc.variants){v.classList.add("hidden");return}
+  v.classList.remove("hidden");
+  var l=document.createElement("span");l.textContent="Try a scenario:";v.appendChild(l);
+  sc.variants.forEach(function(x,i){var b=document.createElement("button");b.className="vbtn";b.textContent=x.name;b.setAttribute("aria-pressed",i===vi?"true":"false");b.onclick=function(){select(sc.id,true,i)};v.appendChild(b)});
+}
+function select(id,fromHash,vi){
+  stopAll();vi=vi||0;
+  var sc=SCENES.filter(function(s){return s.id===id})[0]||SCENES[0];
+  [].forEach.call($("tabs").children,function(b){b.setAttribute("aria-selected",b.dataset.id===sc.id?"true":"false")});
+  mapStop();huntOn=sc.kind==="hunt"||sc.kind==="map";
+  $("gridMain").classList.toggle("hidden",huntOn);$("hunt").classList.toggle("hidden",sc.kind!=="hunt");$("mapSec").classList.toggle("hidden",sc.kind!=="map");
+  renderVariants(sc,vi);
+  try{if(!fromHash)history.replaceState(null,"","#"+sc.id)}catch(e){}
+  if(sc.kind==="hunt"){huntInit();return}
+  if(sc.kind==="map"){mapEnter();return}
+  var base=sc.variants?Object.assign({},sc,sc.variants[vi]):sc;
+  sc.engines=sc.engines||{};
+  if(!sc.engines[vi])sc.engines[vi]=(sc.id==="stack")?makeStack():makeFlow(base);
+  cur=sc.engines[vi];
+  $("legend").textContent=sc.id==="stack"?"Orange is the data from the web request. Each coloured ring is a header added by a layer. The orange line between the PCs is the only real wire. Predict first: tick the box to be quizzed before each step.":base.legend+" Click any grey arrow to jump back to that step.";
+  svg.setAttribute("aria-label",sc.tab+": animated diagram");
+  buildDots();
+  n=1;cur.show(n);ui();
+}
+
+/* ---------------- network map ---------------- */
+SCENES.splice(1,0,{id:"map",tab:"Network map",kind:"map"});
+var MN={
+ internet:{x:70,y:240,ic:"globe",name:"Internet",ip:"public"},
+ remote:{x:70,y:80,ic:"pc",name:"Remote user",ip:"203.0.113.45"},
+ fw:{x:235,y:240,ic:"fw",name:"Firewall",ip:"fw01"},
+ vpn:{x:235,y:80,ic:"lock",name:"VPN gateway",ip:"10.0.0.4"},
+ dmz:{x:235,y:395,ic:"srv",name:"DMZ web server",ip:"192.0.2.10"},
+ core:{x:405,y:240,ic:"sw",name:"Core switch",ip:"10.0.0.1"},
+ proxy:{x:405,y:80,ic:"proxy",name:"Proxy",ip:"10.0.0.3"},
+ dns:{x:405,y:395,ic:"db",name:"DNS resolver",ip:"10.0.0.2"},
+ pcs:{x:590,y:80,ic:"pc",name:"Office PCs",ip:"10.0.7.0/24"},
+ files:{x:590,y:240,ic:"srv",name:"File server",ip:"10.0.5.20"},
+ ids:{x:590,y:395,ic:"ids",name:"IDS sensor",ip:"mirror port"}
+};
+var ME=[["remote","internet"],["internet","fw"],["fw","vpn"],["fw","dmz"],["fw","core"],["core","proxy"],["core","dns"],["core","pcs"],["core","files"],["core","ids","dash"]];
+var MI={
+ internet:{role:"Everything outside your control. Any address here can try to reach you, and nothing here is trusted.",kv:[["You see","only what the firewall logs"]],log:"(none, it belongs to other people)"},
+ remote:{role:"A staff member working from home, connecting to the office over an encrypted VPN.",kv:[["Public IP","203.0.113.45"],["Inside IP","10.8.0.23 once the VPN is up"]],log:"(none on your side)"},
+ fw:{role:"The gatekeeper between the internet, the DMZ and the inside. It allows or drops traffic by source, destination, port and protocol.",kv:[["Sees","IPs, ports, allow or deny"],["Cannot see","encrypted content"]],log:"09:15:41 DENY tcp src=203.0.113.45 dst=10.0.5.11 dport=445"},
+ vpn:{role:"Where remote staff log in. After a successful login it hands out an inside address such as 10.8.0.23.",kv:[["Sees","who logged in, from where, when"],["Watch for","odd hours, new countries"]],log:"09:23:00 VPN LOGIN user=rkumar src=203.0.113.45 assigned=10.8.0.23 result=OK"},
+ dmz:{role:"A public-facing server kept in its own zone, so a break-in there does not reach the inside network.",kv:[["Sees","web requests from the internet"],["Rule","no direct path inward"]],log:"09:30:12 203.0.113.80 GET / 200 bytes=5210"},
+ core:{role:"Connects every inside network. Traffic between inside machines often passes only through here, not the firewall.",kv:[["Sees","MAC addresses and ports"],["Note","internal moves skip the firewall"]],log:"(switches rarely log; a mirror port copies traffic to the IDS)"},
+ proxy:{role:"Web traffic from staff goes through here. It checks who the user is and which site they want, then fetches it for them.",kv:[["Sees","user, site name, bytes"],["Cannot see","page content inside HTTPS"]],log:"09:02:40 user=pthakkar CONNECT docs.example.com:443 200 out=18211B"},
+ dns:{role:"Turns names into IP addresses for everyone inside. Every lookup passes through it, so its log shows what machines are talking to.",kv:[["Sees","every name looked up"],["Watch for","long names, odd record types"]],log:"09:01:15 client=10.0.7.14 A www.example.com NOERROR"},
+ pcs:{role:"Staff laptops and desktops. They are where most attacks start, usually by a click on something.",kv:[["Range","10.0.7.0/24"],["Sees","their own activity"]],log:"Windows event 4624: logon type 2, account pthakkar"},
+ files:{role:"Shared folders for the whole office. Attackers love it for the data and for moving sideways.",kv:[["Port","445 (SMB)"],["Sees","who opened which share"]],log:"Windows event 5140: share finance accessed by pthakkar from 10.0.7.22"},
+ ids:{role:"Watches a copy of the traffic for known attack patterns. It raises alerts but, unlike an IPS, does not block.",kv:[["Sees","copy of core traffic"],["Does","alerts only (IDS)"]],log:"09:15:42 ALERT ET SCAN Nmap SYN scan src=10.8.0.23 dst=10.0.5.11"}
+};
+var MP=[
+ {name:"Office PC browses a website",steps:[
+  {at:"pcs",t:"A user opens a web page. The PC sends the request out with its own IP and a random source port."},
+  {at:"core",t:"The core switch passes it on. Staff web traffic is only allowed to go through the proxy."},
+  {at:"proxy",t:"The proxy checks the user and the site, then makes the request for them.",log:"09:02:40 user=pthakkar CONNECT docs.example.com:443 200 out=18211B"},
+  {at:"core",t:"The proxy's request goes back through the core towards the way out."},
+  {at:"fw",t:"The firewall allows outbound web traffic from the proxy only, and logs it.",log:"09:02:40 ALLOW tcp src=10.0.0.3 dst=203.0.113.10 dport=443"},
+  {at:"internet",t:"The request reaches the website. The reply comes back along the same path."}]},
+ {name:"Open a shared folder",steps:[
+  {at:"pcs",t:"A user opens the finance share on the file server."},
+  {at:"core",t:"The traffic stays inside the LAN, so the firewall never sees it. This is why sideways movement is hard to spot at the edge."},
+  {at:"files",t:"The file server checks the login and records the share access.",log:"Windows event 5140: share finance accessed by pthakkar from 10.0.7.22"}]},
+ {name:"Remote user connects by VPN",steps:[
+  {at:"remote",t:"A staff member at home starts the VPN client. It reaches out from their public IP."},
+  {at:"internet",t:"The connection crosses the internet, encrypted."},
+  {at:"fw",t:"The firewall allows the VPN port to the gateway, and nothing else.",log:"09:23:00 ALLOW tcp src=203.0.113.45 dst=10.0.0.4 dport=443"},
+  {at:"vpn",t:"The gateway checks the username, password and a second factor, then assigns an inside address.",log:"09:23:00 VPN LOGIN user=rkumar src=203.0.113.45 assigned=10.8.0.23 result=OK"}]},
+ {name:"Visitor loads our website",steps:[
+  {at:"internet",t:"Anyone on the internet requests the company website."},
+  {at:"fw",t:"The firewall allows port 443 to the DMZ server only. The inside network is not reachable from here.",log:"09:30:12 ALLOW tcp src=203.0.113.80 dst=192.0.2.10 dport=443"},
+  {at:"dmz",t:"The public web server answers. It lives in its own zone, so a break-in here does not reach the inside.",log:"09:30:12 203.0.113.80 GET / 200 bytes=5210"}]},
+ {name:"Attacker probes the file server",steps:[
+  {at:"internet",t:"An attacker on the internet sends a SYN to the file server on port 445."},
+  {at:"fw",t:"No rule allows inbound SMB from the internet, so the packet is dropped here. The file server never learns it happened.",log:"09:41:02 DENY tcp src=203.0.113.45 dst=10.0.5.20 dport=445",blocked:true}]}
+];
+var MQ=[
+ ["09:15:41 DENY tcp src=203.0.113.45 dst=10.0.5.11 dport=445","fw","Allow and deny decisions on IPs and ports are the firewall's job."],
+ ["09:02:40 user=pthakkar CONNECT docs.example.com:443 200 out=18211B","proxy","A username and a CONNECT request are the proxy's."],
+ ["09:01:15 client=10.0.7.14 A www.example.com NOERROR","dns","A name lookup and its answer code come from the DNS resolver."],
+ ["Windows event 5140: share ADMIN$ accessed by rkumar","files","Share access events are written on the server that holds the share."],
+ ["09:23:00 VPN LOGIN user=rkumar assigned=10.8.0.23 result=OK","vpn","Logins and assigned inside addresses are the VPN gateway's."],
+ ["09:15:42 ALERT ET SCAN Nmap SYN scan src=10.8.0.23","ids","An alert that matches a known pattern comes from the IDS."]
+];
+var mapSvg,mapNodeEls={},mapPathG,mapDot,mapState={pi:-1,k:-1,quiz:-1,score:0,auto:false},mtoken=0,mtimer=null;
+function mapStop(){mtoken++;clearTimeout(mtimer);mapState.auto=false;var a=$("mAuto");if(a)a.textContent="Auto-play"}
+function mapPanel(eye,title,text,kv,logs,note,logTitle){
+  $("mEye").textContent=eye;$("mTitle").textContent=title;$("mText").textContent=text;
+  var g=$("mKV");g.innerHTML="";(kv||[]).forEach(function(r){var b=document.createElement("b");b.textContent=r[0];var c=document.createElement("code");c.textContent=r[1];g.appendChild(b);g.appendChild(c)});
+  $("mLogT").textContent=logTitle||"Log written here";
+  var pre=$("mLog");pre.innerHTML="";
+  if(!logs||!logs.length)pre.textContent="Nothing logged.";
+  else logs.forEach(function(l,i){var sp=document.createElement("span");if(i===logs.length-1)sp.className="new";sp.textContent=l+(i<logs.length-1?"\n":"");pre.appendChild(sp)});
+  $("mNote").textContent=note||"";
+}
+function mapBuild(){
+  mapSvg=$("msvg");mapSvg.innerHTML="";mapSvg.setAttribute("viewBox","0 0 760 470");
+  var f="Source Sans 3, Calibri, sans-serif";
+  ME.forEach(function(e){var a=MN[e[0]],b=MN[e[1]];var l=el("line",{x1:a.x,y1:a.y,x2:b.x,y2:b.y,stroke:css("--line"),"stroke-width":3,"stroke-linecap":"round"},mapSvg);if(e[2])l.setAttribute("stroke-dasharray","6 6")});
+  el("text",{x:497,y:392,"font-size":11,fill:css("--muted"),"text-anchor":"middle","font-family":f},mapSvg,"copy");
+  mapPathG=el("g",{},mapSvg);
+  mapNodeEls={};
+  Object.keys(MN).forEach(function(id){
+    var nd=MN[id],g=el("g",{tabindex:0,role:"button","aria-label":nd.name+", "+nd.ip},mapSvg);g.setAttribute("style","cursor:pointer");
+    var c=el("circle",{cx:nd.x,cy:nd.y,r:30,fill:css("--accent-soft"),stroke:css("--line"),"stroke-width":2},g);
+    iconPath(el("g",{},g),nd.ic,nd.x,nd.y);
+    var t1=el("text",{x:nd.x,y:nd.y+49,"text-anchor":"middle","font-size":14,"font-weight":700,fill:css("--navy"),"font-family":f,stroke:css("--panel"),"stroke-width":5,"stroke-linejoin":"round"},g,nd.name);t1.style.paintOrder="stroke";
+    var t2=el("text",{x:nd.x,y:nd.y+65,"text-anchor":"middle","font-size":11.5,fill:css("--muted"),"font-family":"JetBrains Mono, Courier New, monospace",stroke:css("--panel"),"stroke-width":5,"stroke-linejoin":"round"},g,nd.ip);t2.style.paintOrder="stroke";
+    g.addEventListener("click",function(){mapClick(id)});
+    g.addEventListener("keydown",function(e){if(e.key==="Enter"||e.key===" "){e.preventDefault();mapClick(id)}});
+    mapNodeEls[id]=c;
+  });
+  mapDot=el("circle",{r:9,fill:css("--orange"),stroke:css("--panel"),"stroke-width":2,opacity:0},mapSvg);
+  var q=$("mPaths");q.innerHTML="";
+  var l=document.createElement("span");l.textContent="Follow a journey:";q.appendChild(l);
+  MP.forEach(function(pth,i){var b=document.createElement("button");b.className="vbtn";b.textContent=pth.name;b.setAttribute("aria-pressed",i===mapState.pi?"true":"false");b.onclick=function(){mapPick(i)};q.appendChild(b)});
+}
+function mapPaint(){
+  mapPathG.innerHTML="";
+  Object.keys(mapNodeEls).forEach(function(id){mapNodeEls[id].setAttribute("stroke",css("--line"));mapNodeEls[id].setAttribute("fill",css("--accent-soft"))});
+  if(mapState.pi<0)return;
+  var st=MP[mapState.pi].steps;
+  for(var i=1;i<=mapState.k;i++){var a=MN[st[i-1].at],b=MN[st[i].at];el("line",{x1:a.x,y1:a.y,x2:b.x,y2:b.y,stroke:css("--orange"),"stroke-width":5,"stroke-linecap":"round",opacity:.85},mapPathG)}
+  for(var j=0;j<=mapState.k;j++){var c=mapNodeEls[st[j].at];c.setAttribute("stroke",j===mapState.k?css("--orange"):css("--teal"));c.setAttribute("stroke-width",3)}
+  var cur=st[mapState.k];
+  if(cur.blocked){var nd=MN[cur.at];el("text",{x:nd.x+34,y:nd.y-20,"font-size":30,"font-weight":700,fill:css("--bad"),"font-family":"Source Sans 3, sans-serif"},mapPathG,"✕")}
+}
+function mapPick(i){
+  mapStop();mapState.quiz=-1;mapState.pi=i;mapState.k=0;
+  [].forEach.call($("mPaths").querySelectorAll(".vbtn"),function(b,j){b.setAttribute("aria-pressed",j===i?"true":"false")});
+  mapPaint();var a=MN[MP[i].steps[0].at];mapDot.setAttribute("cx",a.x);mapDot.setAttribute("cy",a.y);mapDot.setAttribute("opacity",1);
+  mapShow();$("mNext").textContent="Next hop";
+}
+function mapLogs(){var out=[],st=MP[mapState.pi].steps;for(var i=0;i<=mapState.k;i++)if(st[i].log)out.push(st[i].log);return out}
+function mapShow(){
+  var P=MP[mapState.pi],st=P.steps[mapState.k],nd=MN[st.at];
+  mapPanel("Hop "+(mapState.k+1)+" of "+P.steps.length,nd.name,st.t,[["Journey",P.name]],mapLogs(),mapState.k===P.steps.length-1?(st.blocked?"Blocked here. The traffic goes no further.":"End of the journey. Pick another, or click a device."):"");
+}
+function mapNext(){
+  if(mapState.quiz>=0||mapState.pi<0){if(mapState.pi<0)mapPick(0);return}
+  var P=MP[mapState.pi];
+  if(mapState.k>=P.steps.length-1){mapPick(mapState.pi);return}
+  var my=++mtoken,a=MN[P.steps[mapState.k].at],b=MN[P.steps[mapState.k+1].at],t0=null,D=reduce?30:700;
+  $("mNext").disabled=true;
+  function fr(ts){if(my!==mtoken)return;if(t0===null)t0=ts;var p=Math.min(1,(ts-t0)/D),e=p<.5?2*p*p:1-Math.pow(-2*p+2,2)/2;
+    mapDot.setAttribute("cx",a.x+(b.x-a.x)*e);mapDot.setAttribute("cy",a.y+(b.y-a.y)*e);
+    if(p<1)requestAnimationFrame(fr);else{mapState.k++;$("mNext").disabled=false;mapPaint();mapShow();
+      $("mNext").textContent=mapState.k>=P.steps.length-1?"Replay":"Next hop";
+      if(mapState.auto&&mapState.k<P.steps.length-1)mtimer=setTimeout(function(){if(my===mtoken||true)mapNext()},1800);else if(mapState.auto){mapState.auto=false;$("mAuto").textContent="Auto-play"}}}
+  requestAnimationFrame(fr);
+}
+function mapClick(id){
+  if(mapState.quiz>=0){mapAnswer(id);return}
+  var d=MI[id],nd=MN[id];
+  mapPanel("Device",nd.name,d.role,[["Address",nd.ip]].concat(d.kv),[d.log],"","Typical log line");
+}
+function mapQuizStart(){
+  mapStop();mapState.pi=-1;mapState.k=-1;mapState.quiz=0;mapState.score=0;
+  [].forEach.call($("mPaths").querySelectorAll(".vbtn"),function(b){b.setAttribute("aria-pressed","false")});
+  mapPaint();mapDot.setAttribute("opacity",0);mapQ();
+}
+function mapQ(){
+  var q=MQ[mapState.quiz];
+  mapPanel("Question "+(mapState.quiz+1)+" of "+MQ.length,"Which device wrote this line?","Click the device on the map that you think produced this log entry.",[["Score",mapState.score+" / "+mapState.quiz]],[q[0]],"","Log line");
+}
+function mapAnswer(id){
+  var q=MQ[mapState.quiz],ok=id===q[1];
+  if(ok)mapState.score++;
+  var last=mapState.quiz>=MQ.length-1;
+  Object.keys(mapNodeEls).forEach(function(k){mapNodeEls[k].setAttribute("stroke",css("--line"))});
+  mapNodeEls[q[1]].setAttribute("stroke",css("--good"));mapNodeEls[q[1]].setAttribute("stroke-width",4);
+  if(!ok){mapNodeEls[id].setAttribute("stroke",css("--bad"));mapNodeEls[id].setAttribute("stroke-width",4)}
+  mapPanel(ok?"Correct":"Not quite",MN[q[1]].name,q[2],[["Score",mapState.score+" / "+(mapState.quiz+1)]],[q[0]],last?"Quiz finished. Press the quiz button to try again.":"Loading next question…","Log line");
+  if(last){mapState.quiz=-1;return}
+  mapState.quiz++;var my=++mtoken;
+  mtimer=setTimeout(function(){if(my===mtoken&&mapState.quiz>=0){mapPaint();mapQ()}},reduce?200:2200);
+}
+function mapEnter(){
+  mapState.pi=-1;mapState.k=-1;mapState.quiz=-1;
+  mapBuild();mapPaint();
+  mapPanel("Network map","A small company network","This is the kind of network you will read logs from. Click any device to see what it does and what it logs, or follow a journey to watch a packet cross the network.",[["Tip","every device sees only part of the picture"]],[],"");
+  $("mNext").textContent="Next hop";$("mNext").disabled=false;
+}
+$("mNext").onclick=function(){if(mapState.pi<0){mapPick(0);return}mapState.auto=false;$("mAuto").textContent="Auto-play";mapNext()};
+$("mAuto").onclick=function(){
+  if(mapState.auto){mapStop();return}
+  if(mapState.pi<0||mapState.k>=MP[mapState.pi].steps.length-1)mapPick(mapState.pi<0?0:mapState.pi);
+  mapState.auto=true;$("mAuto").textContent="Stop";mtimer=setTimeout(mapNext,500);
+};
+$("mReset").onclick=function(){mapStop();mapEnter()};
+$("mQuiz").onclick=mapQuizStart;
+
+/* ---------------- spot the anomaly ---------------- */
+var HUNT=[
+ ["09:14:02 ALLOW tcp src=10.0.7.14 dst=203.0.113.10 dport=443 bytes=1480",0,"Ordinary web browsing to a normal port."],
+ ["09:14:05 ALLOW udp src=10.0.7.14 dst=10.0.0.2 dport=53",0,"A normal DNS query to the internal resolver."],
+ ["09:15:41 DENY tcp src=10.8.0.23 dst=10.0.5.11 dport=21",1,"Port scan: one VPN address probing a server (21, then 23, then 3389) within a second."],
+ ["09:15:41 DENY tcp src=10.8.0.23 dst=10.0.5.11 dport=23",1,"Same source, same second, next port. The pattern is one source, many ports."],
+ ["09:15:42 DENY tcp src=10.8.0.23 dst=10.0.5.11 dport=3389",1,"The scan continues. Count distinct dport per src to catch this."],
+ ["09:16:10 ALLOW tcp src=10.0.7.22 dst=10.0.0.3 dport=3128 user=pthakkar",0,"A user browsing through the proxy. Normal."],
+ ["09:17:00 ALLOW tcp src=10.8.0.23 dst=update-check.example.net dport=443 bytes=312",1,"Beaconing: a tiny identical request that repeats on a fixed timer."],
+ ["09:18:00 ALLOW tcp src=10.8.0.23 dst=update-check.example.net dport=443 bytes=312",1,"Exactly 60 seconds after the last one, same size. Real people are not this regular."],
+ ["09:18:30 ALLOW tcp src=10.0.7.31 dst=10.0.5.20 dport=445 user=pthakkar",0,"One user opening one file server. Normal."],
+ ["09:19:12 ALLOW tcp src=10.8.0.23 dst=10.0.5.44 dport=445",1,"Lateral movement: the scanning address now reaches file servers over SMB."],
+ ["09:20:03 DNS client=10.8.0.23 TXT aGVsbG8gd29ybGQ...tunnel-c2.example.net len=212",1,"DNS tunneling: a very long, random-looking name in a TXT query."],
+ ["09:21:00 ALLOW tcp src=10.0.7.14 dst=203.0.113.80 dport=80 bytes=5210",0,"A small, ordinary web request."],
+ ["09:22:47 PROXY user=rkumar CONNECT 198.51.100.77:443 out=48211534B",1,"Exfiltration: about 48 MB sent out in one tunnel to an unknown host."],
+ ["09:23:00 VPN LOGIN user=pthakkar src=198.51.100.9 result=OK",0,"A normal successful VPN login, and nothing else about it is odd."],
+ ["09:24:05 ALLOW tcp src=10.0.7.14 dst=203.0.113.10 dport=443 bytes=1522",0,"Same as the first line: normal."]
+];
+var huntBuilt=false,huntChecked=false;
+function huntInit(){
+  if(huntBuilt)return;huntBuilt=true;
+  var box=$("huntLines");
+  HUNT.forEach(function(h,i){
+    var b=document.createElement("button");b.className="hline";b.textContent=h[0];b.dataset.i=i;b.setAttribute("aria-pressed","false");
+    b.onclick=function(){if(huntChecked)return;var on=!b.classList.contains("flag");b.classList.toggle("flag",on);b.setAttribute("aria-pressed",on?"true":"false")};
+    var w=document.createElement("div");w.className="why hidden";w.id="why"+i;
+    box.appendChild(b);box.appendChild(w);
+  });
+  $("hCheck").onclick=function(){
+    if(huntChecked)return;huntChecked=true;
+    var good=0,miss=0,fp=0,bad=0;
+    [].forEach.call(box.querySelectorAll(".hline"),function(b){
+      var i=+b.dataset.i,h=HUNT[i],on=b.classList.contains("flag"),w=$("why"+i);
+      b.classList.remove("flag");
+      if(h[1]){bad++;if(on){good++;b.classList.add("ok");w.innerHTML="<b>Caught.</b> "+h[2]}else{miss++;b.classList.add("bad");w.innerHTML="<b>Missed.</b> "+h[2]}w.classList.remove("hidden")}
+      else if(on){fp++;b.classList.add("bad");w.innerHTML="<b>Normal traffic.</b> "+h[2];w.classList.remove("hidden")}
+    });
+    $("hScore").textContent="Caught "+good+" of "+bad+" suspicious lines"+(fp?", "+fp+" false alarm"+(fp>1?"s":""):", no false alarms")+".";
+  };
+  $("hReset").onclick=function(){huntChecked=false;$("hScore").textContent="";[].forEach.call(box.querySelectorAll(".hline"),function(b){b.className="hline";b.setAttribute("aria-pressed","false")});[].forEach.call(box.querySelectorAll(".why"),function(w){w.classList.add("hidden")})};
+}
+SCENES.forEach(function(sc){var b=document.createElement("button");b.className="tab";b.role="tab";b.textContent=sc.tab;b.dataset.id=sc.id;b.onclick=function(){select(sc.id)};$("tabs").appendChild(b)});
+window.addEventListener("hashchange",function(){select((location.hash||"").slice(1)||"stack",true)});
+var start=(location.hash||"").slice(1);
+select(SCENES.some(function(s){return s.id===start})?start:"stack",true);
+document.addEventListener("keydown",function(e){
+  if(huntOn||e.target.tagName==="INPUT"||e.target.tagName==="SELECT")return;
+  if(e.key==="ArrowRight"){$("bStep").click()}
+  else if(e.key==="ArrowLeft"){$("bBack").click()}
+  else if(e.key===" "&&e.target.tagName!=="BUTTON"){e.preventDefault();$("bPlay").click()}
+});
+})();
+</script>
+</body>
+</html>
